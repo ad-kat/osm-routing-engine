@@ -22,6 +22,13 @@ public class RoadGraph {
     private static final double CELL_SIZE = 0.01; // degrees
     private final Map<Long, List<Long>> spatialIndex = new HashMap<>();
 
+    // Geographic extent of the loaded nodes, maintained as nodes are added
+    private double minLat = Double.POSITIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY;
+    private double minLon = Double.POSITIVE_INFINITY, maxLon = Double.NEGATIVE_INFINITY;
+
+    /** Bounding box of all nodes in the graph. */
+    public record Bounds(double minLat, double minLon, double maxLat, double maxLon) {}
+
     // Turn restrictions: viaNodeId → (fromNodeId → forbidden toNodeIds)
     private final Map<Long, Map<Long, Set<Long>>> restrictions = new HashMap<>();
 
@@ -31,6 +38,8 @@ public class RoadGraph {
 
     public void addNode(Node node) {
         nodes.put(node.id(), node);
+        minLat = Math.min(minLat, node.lat()); maxLat = Math.max(maxLat, node.lat());
+        minLon = Math.min(minLon, node.lon()); maxLon = Math.max(maxLon, node.lon());
         long cellKey = cellKey(node.lat(), node.lon());
         spatialIndex.computeIfAbsent(cellKey, k -> new ArrayList<>()).add(node.id());
     }
@@ -123,6 +132,11 @@ public class RoadGraph {
         if (m == null) return false;
         Set<Long> forbidden = m.get(fromNodeId);
         return forbidden != null && forbidden.contains(toNodeId);
+    }
+
+    /** Bounding box of the loaded graph, or empty if the graph has no nodes. */
+    public Optional<Bounds> bounds() {
+        return nodes.isEmpty() ? Optional.empty() : Optional.of(new Bounds(minLat, minLon, maxLat, maxLon));
     }
 
     public int nodeCount() { return nodes.size(); }

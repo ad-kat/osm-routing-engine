@@ -9,4 +9,5 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - run: mvn test --no-transfer-progress
+      - run: mvn -B test --no-transfer-progress
+      - run: mvn -B package -DskipTests --no-transfer-progress

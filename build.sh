@@ -26,11 +26,12 @@ usage() {
   echo "  test        Compile and run tests"
   echo "  run         Build and run demo (synthetic grid)"
   echo "  run <file>  Build and run with a real .osm file"
-  echo "  serve       Build and start REST API on port 8080"
+  echo "  serve       Build and start REST API on port 8080 (synthetic grid)"
+  echo "  serve <files...>  Same, with one or more real .osm files (one city per file)"
   echo "  clean       Remove compiled output"
   echo "  all         Clean, build, test, run"
   echo ""
-  echo "Example: ./build.sh run mymap.osm"
+  echo "Example: ./build.sh serve london.osm manhattan.osm"
 }
 
 check_java() {
@@ -50,6 +51,7 @@ build() {
   mkdir -p $OUT_MAIN
   find $SRC_MAIN -name "*.java" > /tmp/sources.txt
   javac $JAVA_FLAGS -d $OUT_MAIN @/tmp/sources.txt
+  cp -r src/main/resources/. $OUT_MAIN/   # bundled web demo
   echo -e "${GREEN}Build successful.${NC}"
 }
 
@@ -64,16 +66,13 @@ run_tests() {
 
 run_demo() {
   build
-  if [ -n "$1" ]; then
-    java --enable-preview -cp $OUT_MAIN $MAIN_CLASS "$1"
-  else
-    java --enable-preview -cp $OUT_MAIN $MAIN_CLASS
-  fi
+  java --enable-preview -cp $OUT_MAIN $MAIN_CLASS "$@"
 }
 
 serve() {
   build
-  java --enable-preview -cp $OUT_MAIN $MAIN_CLASS --serve
+  # Zero or more map files: ./build.sh serve london.osm manhattan.osm
+  java --enable-preview -cp $OUT_MAIN $MAIN_CLASS "$@" --serve
 }
 
 clean() {
@@ -86,8 +85,8 @@ check_java
 case "$1" in
   build)  build ;;
   test)   run_tests ;;
-  run)    run_demo "$2" ;;
-  serve)  serve ;;
+  run)    shift; run_demo "$@" ;;
+  serve)  shift; serve "$@" ;;
   clean)  clean ;;
   all)    clean; run_tests; run_demo ;;
   *)      usage ;;

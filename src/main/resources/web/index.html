@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OSM Graph Routing Engine - demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #panel { position: absolute; z-index: 1000; top: 12px; right: 12px; width: 290px; background: #fff;
+           border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.3); padding: 12px; font-size: 13px; }
+  #panel h1 { font-size: 15px; margin: 0 0 8px; }
+  #panel label { display: block; margin: 6px 0 2px; color: #555; }
+  #panel select, #panel button { width: 100%; padding: 5px; box-sizing: border-box; }
+  #panel button { margin-top: 8px; cursor: pointer; }
+  #stats { margin-top: 10px; line-height: 1.5; }
+  #directions { max-height: 160px; overflow: auto; margin: 6px 0 0; padding-left: 18px; color: #333; }
+  .hint { color: #777; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>OSM Graph Routing Engine</h1>
+  <div id="cityRow" style="display:none">
+    <label for="city">City</label>
+    <select id="city"></select>
+  </div>
+  <label>Profile</label>
+  <select id="profile"><option>driving</option><option>cycling</option><option>walking</option></select>
+  <label>Algorithm</label>
+  <select id="algorithm"><option value="astar">A*</option><option value="dijkstra">Dijkstra</option></select>
+  <label>Mode</label>
+  <select id="mode">
+    <option value="route">Route</option>
+    <option value="alternatives">3 alternatives</option>
+    <option value="isochrone">Isochrone (reachable area from origin)</option>
+  </select>
+  <div id="minutesRow" style="display:none">
+    <label for="minutes">Minutes of travel (1 to 120)</label>
+    <input id="minutes" type="number" min="1" max="120" step="1" value="15" style="width:100%;padding:5px;box-sizing:border-box">
+  </div>
+  <button id="reset">Clear</button>
+  <div id="stats"></div>
+  <ol id="directions"></ol>
+  <div class="hint">Click the map to set the origin, then the destination.</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([51.51, -0.145], 13);   // fallback until /cities answers
+// City switcher: one server can host several cities (see /cities). The page zooms to the selected city.
+let city = null, cityBoxes = {};
+const cq = () => (city ? '&city=' + encodeURIComponent(city) : '');
+function showCity() {
+  const b = cityBoxes[city];
+  if (b && b.minLat !== null) map.fitBounds([[b.minLat, b.minLon], [b.maxLat, b.maxLon]], { padding: [20, 20] });
+}
+fetch('/cities').then(r => r.ok ? r.json() : null).then(data => {
+  if (!data) return;
+  city = data.default;
+  data.cities.forEach(c => {
+    cityBoxes[c.id] = c;
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = c.id.charAt(0).toUpperCase() + c.id.slice(1) + ' (' + c.nodes.toLocaleString() + ' nodes)';
+    document.getElementById('city').appendChild(o);
+  });
+  document.getElementById('city').value = city;
+  if (data.cities.length > 1) document.getElementById('cityRow').style.display = 'block';
+  showCity();
+}).catch(() => {});
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+// Origin/destination pins live in their own pane above the route lines (overlayPane is z-index 400, tooltips 650).
+map.createPane('pins').style.zIndex = 450;
+const layer = L.layerGroup().addTo(map);
+const pin = (latlng, color) => L.circleMarker(latlng, { pane: 'pins', radius: 10, color: '#fff', weight: 3,
+                                                        fillColor: color, fillOpacity: 1 }).addTo(layer);
+// Bright, fully opaque colours; each line also gets a white outline so it stands out on the map.
+const COLORS = ['#0057ff', '#ff1493', '#ff7a00'];
+const NAMES  = ['Fastest route', 'Alternative 1', 'Alternative 2'];
+const secs = t => { const m = /(\d+) min (\d+) sec/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+let origin = null, dest = null;
+const $ = id => document.getElementById(id);
+
+function clear() { layer.clearLayers(); origin = dest = null; $('stats').innerHTML = ''; $('directions').innerHTML = ''; }
+$('reset').onclick = clear;
+function refresh() {
+  $('minutesRow').style.display = $('mode').value === 'isochrone' ? 'block' : 'none';
+  if (origin && (dest || $('mode').value === 'isochrone')) go();
+}
+['profile', 'algorithm', 'mode', 'minutes'].forEach(id => $(id).onchange = refresh);
+$('city').onchange = () => { city = $('city').value; clear(); showCity(); };
+$('minutes').addEventListener('keydown', e => { if (e.key === 'Enter') refresh(); });
+
+map.on('click', e => {
+  if (origin && dest) clear();
+  if (!origin) {
+    origin = e.latlng;
+    pin(origin, '#188038');
+    if ($('mode').value === 'isochrone') go();
+  } else {
+    dest = e.latlng;
+    pin(dest, '#d93025');
+    go();
+  }
+});
+
+async function go() {
+  const mode = $('mode').value, profile = $('profile').value, algorithm = $('algorithm').value;
+  const minutes = Math.min(120, Math.max(1, Math.round(+$('minutes').value) || 15));
+  $('minutes').value = minutes;
+  layer.eachLayer(l => { if (!(l instanceof L.CircleMarker)) layer.removeLayer(l); });
+  let url;
+  if (mode === 'isochrone') url = `/isochrone?lat=${origin.lat}&lon=${origin.lng}&minutes=${minutes}&profile=${profile}${cq()}`;
+  else if (!dest) return;
+  else if (mode === 'alternatives')
+    url = `/route/alternatives?originLat=${origin.lat}&originLon=${origin.lng}&destLat=${dest.lat}&destLon=${dest.lng}&count=3&profile=${profile}${cq()}`;
+  else url = `/route?originLat=${origin.lat}&originLon=${origin.lng}&destLat=${dest.lat}&destLon=${dest.lng}&algorithm=${algorithm}&profile=${profile}${cq()}`;
+
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) { $('stats').textContent = data.error || 'Request failed'; return; }
+
+  const feats = data.type === 'FeatureCollection' ? data.features : [data];
+  const fastest = secs((feats[0].properties || {}).estimated_time);
+  // Draw the last alternative first so the fastest route ends up on top.
+  for (let i = feats.length - 1; i >= 0; i--) {
+    const f = feats[i], pr = f.properties || {};
+    if (f.geometry.type === 'Polygon') {
+      const poly = L.geoJSON(f, { style: { color: '#7b1fa2', weight: 3, fillColor: '#b388ff', fillOpacity: 0.3 } }).addTo(layer);
+      poly.bindTooltip(`<b>${pr.minutes}-minute ${profile} isochrone</b><br>Everywhere you can reach from the origin `
+        + `within ${pr.minutes} min by ${profile} (${pr.reachable_nodes.toLocaleString()} graph nodes). `
+        + `Drawn as a convex hull, so it can overstate reach around rivers and parks.`, { sticky: true });
+      continue;
+    }
+    const color = COLORS[i % COLORS.length];
+    const t = secs(pr.estimated_time);
+    const extra = (i > 0 && fastest !== null && t !== null)
+      ? `<br>${t >= fastest ? '+' : ''}${Math.round((t - fastest) / 60 * 10) / 10} min vs fastest route` : '';
+    const label = `<b>${NAMES[i] || 'Route ' + (i + 1)}</b> (${profile}, ${pr.algorithm || algorithm})<br>`
+      + `${pr.distance_km} km &middot; ${pr.estimated_time}${extra}`;
+    const casing = L.geoJSON(f, { style: { color: '#fff', weight: 10, opacity: 1 }, interactive: false }).addTo(layer);
+    const line = L.geoJSON(f, { style: { color, weight: 6, opacity: 1 } }).addTo(layer);
+    line.bindTooltip(label, { sticky: true });
+    line.on('mouseover', () => line.setStyle({ weight: 9 }));
+    line.on('mouseout',  () => line.setStyle({ weight: 6 }));
+  }
+  const p = feats[0].properties || {};
+  if (mode === 'alternatives') {
+    $('stats').innerHTML = feats.map((f, i) => `<div><span style="display:inline-block;width:22px;height:6px;`
+      + `background:${COLORS[i % 3]};margin-right:6px;border-radius:3px"></span>${NAMES[i] || 'Route ' + (i + 1)}: `
+      + `${f.properties.distance_km} km, ${f.properties.estimated_time}</div>`).join('')
+      + '<div class="hint">Hover a line for details.</div>';
+    $('directions').innerHTML = (p.directions || []).map(d => `<li>${d}</li>`).join('');
+    return;
+  }
+  $('stats').innerHTML = p.distance_km !== undefined
+    ? `<b>${p.distance_km} km</b> &middot; ${p.estimated_time} <span class="hint">(hover the line)</span><br>${p.algorithm} &middot; ${p.compute_time_ms} ms &middot; ${p.nodes_explored.toLocaleString()} nodes explored`
+    : `<b>${p.minutes}-minute ${profile} isochrone</b><br>${p.reachable_nodes.toLocaleString()} graph nodes reachable. Hover the shape for details.`;
+  $('directions').innerHTML = (p.directions || []).map(d => `<li>${d}</li>`).join('');
+}
+</script>
+</body>
+</html>

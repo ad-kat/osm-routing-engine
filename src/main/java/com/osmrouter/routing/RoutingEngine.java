@@ -14,9 +14,6 @@ import java.util.*;
  */
 public interface RoutingEngine {
     Optional<RouteResult> route(RoadGraph graph, long sourceId, long targetId, TravelProfile profile);
-    default Optional<RouteResult> route(RoadGraph graph, long sourceId, long targetId) {
-        return route(graph, sourceId, targetId, TravelProfile.DRIVING);
-    }
     String name();
 }
 
@@ -25,9 +22,6 @@ public interface RoutingEngine {
 // ===================================================================
 
 class DijkstraEngine implements RoutingEngine {
-
-    /** Average road speed in m/s used for travel-time estimation */
-    private static final double AVG_SPEED_MS = 13.9; // ~50 km/h
 
     @Override
     public String name() { return "Dijkstra"; }
@@ -99,44 +93,67 @@ class DijkstraEngine implements RoutingEngine {
 
 class AStarEngine implements RoutingEngine {
 
-    private static final double AVG_SPEED_MS = 13.9;
-
     @Override
     public String name() { return "A*"; }
 
+    /** Multiplier applied to the cost of edges already used by an earlier alternative route. */
+    static final double ALTERNATIVE_PENALTY = 5.0;
+
     @Override
     public Optional<RouteResult> route(RoadGraph graph, long sourceId, long targetId, TravelProfile profile) {
+        return route(graph, sourceId, targetId, profile, Set.of());
+    }
+
+    /**
+     * A* with optional edge penalties, used to generate alternative routes.
+     *
+     * Directed edges named in {@code penalizedEdges} (as "fromId,toId") cost {@link #ALTERNATIVE_PENALTY} times
+     * more during the search, which steers it away from earlier routes. The returned travel time is always the
+     * real time of the chosen path, not the penalised search cost.
+     */
+    Optional<RouteResult> route(RoadGraph graph, long sourceId, long targetId, TravelProfile profile,
+                                Set<String> penalizedEdges) {
         long startTime = System.currentTimeMillis();
         Node target = graph.getNode(targetId);
         if (target == null) return Optional.empty();
 
-        Map<Long, Double> gScore = new HashMap<>();
+        Map<Long, Double> gScore = new HashMap<>();   // search cost, including penalties
+        Map<Long, Double> real   = new HashMap<>();   // real travel time along the same best path
         Map<Long, Long>   prev   = new HashMap<>();
         PriorityQueue<long[]> open = new PriorityQueue<>(Comparator.comparingDouble(a -> Double.longBitsToDouble(a[2])));
 
         gScore.put(sourceId, 0.0);
+        real.put(sourceId, 0.0);
         double h0 = heuristic(graph.getNode(sourceId), target, profile);
-        open.offer(new long[]{-1L, sourceId, Double.doubleToLongBits(h0)});
+        open.offer(new long[]{-1L, sourceId, Double.doubleToLongBits(h0), Double.doubleToLongBits(0.0)});
         int explored = 0;
 
         while (!open.isEmpty()) {
             long[] curr   = open.poll();
             long prevId   = curr[0];
             long nodeId   = curr[1];
+            double gCurr  = Double.longBitsToDouble(curr[3]);
+
+            // Skip stale queue entries (a cheaper route to this node was found after this one was queued).
+            // Expanding a stale entry would pair the node's best cost with an outdated predecessor, which
+            // lets the turn-restriction check pass for the wrong approach direction.
+            if (gCurr > gScore.getOrDefault(nodeId, Double.MAX_VALUE)) continue;
             explored++;
             if (nodeId == targetId) break;
 
-            double gCurr = gScore.getOrDefault(nodeId, Double.MAX_VALUE);
             for (Edge e : graph.getEdges(nodeId)) {
                 if (!profile.allows(e.highwayType())) continue;
                 if (graph.isRestricted(prevId, nodeId, e.toId())) continue;
-                double tentativeG = gCurr + e.weightMetres() / profile.speedMs(e.highwayType());
+                double edgeSeconds = e.weightMetres() / profile.speedMs(e.highwayType());
+                double searchCost  = penalizedEdges.contains(nodeId + "," + e.toId()) ? edgeSeconds * ALTERNATIVE_PENALTY : edgeSeconds;
+                double tentativeG  = gCurr + searchCost;
                 if (tentativeG < gScore.getOrDefault(e.toId(), Double.MAX_VALUE)) {
                     gScore.put(e.toId(), tentativeG);
+                    real.put(e.toId(), real.get(nodeId) + edgeSeconds);
                     prev.put(e.toId(), nodeId);
                     Node neighbour = graph.getNode(e.toId());
                     double h = (neighbour != null) ? heuristic(neighbour, target, profile) : 0;
-                    open.offer(new long[]{nodeId, e.toId(), Double.doubleToLongBits(tentativeG + h)});
+                    open.offer(new long[]{nodeId, e.toId(), Double.doubleToLongBits(tentativeG + h), Double.doubleToLongBits(tentativeG)});
                 }
             }
         }
@@ -144,7 +161,7 @@ class AStarEngine implements RoutingEngine {
         if (!gScore.containsKey(targetId)) return Optional.empty();
         List<Node> path = DijkstraEngine.reconstructPath(graph, prev, sourceId, targetId);
         long ms = System.currentTimeMillis() - startTime;
-        return Optional.of(new RouteResult(path, DijkstraEngine.pathDistance(path), gScore.get(targetId), name(), ms, explored));
+        return Optional.of(new RouteResult(path, DijkstraEngine.pathDistance(path), real.get(targetId), name(), ms, explored));
     }
 
     /** Admissible heuristic: min travel time = straight-line dist / max possible speed */

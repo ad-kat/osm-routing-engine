@@ -1,12 +1,12 @@
-# Compiled output
+# Build output
 out/
+target/
 *.class
 *.jar
 
-# OSM data files (can be large — download separately)
-data/*.osm
-data/*.pbf
-/tmp/synthetic.osm
+# OSM map extracts (large; download separately, see README)
+*.osm
+*.pbf
 
 # IDE files
 .idea/
@@ -16,10 +16,8 @@ data/*.pbf
 .project
 .classpath
 .settings/
-.Zone.Identifier
 
-# Maven (kept for reference but not used in build)
-target/
+# Maven release plugin leftovers
 pom.xml.tag
 pom.xml.releaseBackup
 pom.xml.versionsBackup
@@ -27,9 +25,12 @@ pom.xml.versionsBackup
 # OS files
 .DS_Store
 Thumbs.db
+*Zone.Identifier*
 
 # Logs
 *.log
-*Zone.Identifier*
-london.osm
-*.osm
+
+# Screen recordings (large; only the final GIF is committed)
+docs/*.mp4
+docs/*.mov
+docs/*.webm

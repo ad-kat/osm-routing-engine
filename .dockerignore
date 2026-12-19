@@ -1,0 +1,7 @@
+london.osm
+*.osm
+.git
+out/
+target/
+*Zone.Identifier*
+greater-london-latest.osm

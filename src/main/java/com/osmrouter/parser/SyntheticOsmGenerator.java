@@ -2,7 +2,6 @@ package com.osmrouter.parser;
 
 import java.io.FileWriter;
 import java.io.PrintWriter;
-import java.util.Random;
 
 /**
  * Generates a synthetic OSM XML file representing a realistic grid-based

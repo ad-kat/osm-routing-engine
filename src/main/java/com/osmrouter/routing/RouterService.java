@@ -65,6 +65,7 @@ public class RouterService {
         List<Node> fullPath = new ArrayList<>();
         double totalDist = 0, totalTime = 0;
         int totalExplored = 0;
+        String engineName = RoutingEngineFactory.get(algorithm).name();
         long startMs = System.currentTimeMillis();
 
         for (int i = 0; i < waypoints.length - 1; i++) {
@@ -79,11 +80,11 @@ public class RouterService {
             totalExplored += r.nodesExplored();
         }
         long ms = System.currentTimeMillis() - startMs;
-        return Optional.of(new RouteResult(fullPath, totalDist, totalTime, algorithm, ms, totalExplored)
+        return Optional.of(new RouteResult(fullPath, totalDist, totalTime, engineName, ms, totalExplored)
                                .withDirections(buildDirections(fullPath)));
     }
 
-    /** Generate human-readable turn-by-turn steps from a node path. */
+    /** Generate street-by-street steps (road name and distance) from a node path. */
     private List<String> buildDirections(List<Node> path) {
         if (path.size() < 2) return List.of("Start at destination");
         List<String> steps = new ArrayList<>();
@@ -183,8 +184,6 @@ public class RouterService {
         return hull;
     }
 
-    private static final double PENALTY = 5.0;
-
     /** Up to `count` alternative routes using edge-penalty A*. Returns GeoJSON FeatureCollection. */
     public String alternatives(double oLat, double oLon, double dLat, double dLon,
                                 int count, TravelProfile profile) {
@@ -206,55 +205,9 @@ public class RouterService {
         Optional<Node> origin = graph.nearestNode(oLat, oLon);
         Optional<Node> dest   = graph.nearestNode(dLat, dLon);
         if (origin.isEmpty() || dest.isEmpty()) return Optional.empty();
-
-        long src = origin.get().id(), tgt = dest.get().id();
-        Node target = graph.getNode(tgt);
-
-        java.util.Map<Long, Double> gScore = new java.util.HashMap<>();
-        java.util.Map<Long, Long>   prev   = new java.util.HashMap<>();
-        java.util.PriorityQueue<long[]> open = new java.util.PriorityQueue<>(
-            java.util.Comparator.comparingDouble(a -> Double.longBitsToDouble(a[2])));
-
-        gScore.put(src, 0.0);
-        open.offer(new long[]{-1L, src, Double.doubleToLongBits(graph.getNode(src).distanceTo(target) / profile.maxSpeedMs())});
-        int explored = 0;
-        long startMs = System.currentTimeMillis();
-
-        while (!open.isEmpty()) {
-            long[] c = open.poll();
-            long prevId = c[0], nodeId = c[1];
-            double g = gScore.getOrDefault(nodeId, Double.MAX_VALUE);
-            explored++;
-            if (nodeId == tgt) break;
-            for (Edge e : graph.getEdges(nodeId)) {
-                if (!profile.allows(e.highwayType())) continue;
-                if (graph.isRestricted(prevId, nodeId, e.toId())) continue;
-                double cost = e.weightMetres() / profile.speedMs(e.highwayType());
-                if (penalized.contains(nodeId + "," + e.toId())) cost *= PENALTY;
-                double ng = g + cost;
-                if (ng < gScore.getOrDefault(e.toId(), Double.MAX_VALUE)) {
-                    gScore.put(e.toId(), ng);
-                    prev.put(e.toId(), nodeId);
-                    Node nb = graph.getNode(e.toId());
-                    double h = nb != null ? nb.distanceTo(target) / profile.maxSpeedMs() : 0;
-                    open.offer(new long[]{nodeId, e.toId(), Double.doubleToLongBits(ng + h)});
-                }
-            }
-        }
-
-        if (!gScore.containsKey(tgt)) return Optional.empty();
-        LinkedList<Node> path = new LinkedList<>();
-        long curr = tgt;
-        while (curr != src) {
-            path.addFirst(graph.getNode(curr));
-            Long p = prev.get(curr);
-            if (p == null) return Optional.empty();
-            curr = p;
-        }
-        path.addFirst(graph.getNode(src));
-        long ms = System.currentTimeMillis() - startMs;
-        return Optional.of(new RouteResult(path, DijkstraEngine.pathDistance(path), gScore.get(tgt), "astar-alt", ms, explored)
-                               .withDirections(buildDirections(path)));
+        return new AStarEngine()
+                .route(graph, origin.get().id(), dest.get().id(), profile, penalized)
+                .map(r -> r.withDirections(buildDirections(r.path())));
     }
 
     public RoadGraph getGraph()      { return graph; }
