@@ -357,7 +357,9 @@ Coverage includes: graph construction and nearest-node lookup, Dijkstra and A* c
 
 ## Acknowledgements
 
-This project was built as a learning and portfolio project in Java. I designed it with design ideas from other routing projects, namely [Valhalla](https://github.com/valhalla/valhalla) and the [OpenStreetMap wiki list of online routers](https://wiki.openstreetmap.org/wiki/Routing/online_routers). I wrote it with help from Claude (Anthropic) as an AI coding assistant.
+This project was built as a learning and portfolio project in Java. I designed it with design ideas from other routing projects, namely [Valhalla](https://github.com/valhalla/valhalla) and the [OpenStreetMap wiki list of online routers](https://wiki.openstreetmap.org/wiki/Routing/online_routers). 
+
+I made the project's design and implementation decisions myself. I also used Claude by Anthropic as an AI coding assistant while working on parts of the UI, benchmark workflow, and video editing for the demo GIF.
 
 ## Data and licence
 
